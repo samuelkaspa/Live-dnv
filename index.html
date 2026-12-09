@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111"><title>Leitor de Chat da Live</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#111;color:#eee;min-height:100vh}
+body.overlay{background:transparent}
+body.overlay #panel{display:none}
+#panel{padding:80px 14px 30px;max-width:520px;margin:auto}
+h1{font-size:20px;margin:0 0 12px}
+label{display:block;margin:12px 0 4px;font-size:13px;color:#aaa}
+input,select,button{width:100%;padding:11px;border-radius:10px;border:1px solid #333;background:#1c1c1c;color:#fff;font-size:15px}
+input[type=range]{padding:0}
+.row{display:flex;gap:8px}
+.chk{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:#ddd}
+.chk input{width:auto}
+button{background:#7c3aed;border:0;font-weight:600;margin-top:12px}
+button.sec{background:#2a2a2a}
+#status{margin-top:10px;font-size:13px;color:#8f8}
+/* ===== OVERLAY ===== */
+#stage{position:fixed;top:0;left:0;right:0;padding:env(safe-area-inset-top,0) 10px 0;pointer-events:none;z-index:9;display:flex;justify-content:center}
+.bar{max-width:100%;margin-top:10px;opacity:0;transform:translateY(-30px);transition:opacity .25s,transform .25s;display:flex;align-items:center;gap:10px;font-size:20px;line-height:1.25;word-break:break-word;will-change:transform,opacity}
+.bar.show{opacity:1;transform:none}
+.bar b{white-space:nowrap}
+.bar span{min-width:0}
+/* estilos */
+.s-neon{background:#0b0b18;border:2px solid #0ff;border-radius:14px;padding:10px 16px;box-shadow:0 0 12px #0ff8;color:#fff}
+.s-neon b{color:#f0f;text-shadow:0 0 6px #f0f}
+.s-glass{background:rgba(20,20,30,.78);border-radius:16px;padding:10px 16px;color:#fff}
+.s-glass b{color:#a78bfa}
+.s-retro{background:#000;border:3px solid #0f0;padding:8px 14px;color:#0f0;font-family:monospace;border-radius:0}
+.s-retro b::after{content:" >"}
+.s-pill{background:#fff;color:#111;border-radius:999px;padding:8px 20px 8px 8px}
+.s-pill b{background:#7c3aed;color:#fff;border-radius:999px;padding:4px 12px}
+.s-min{color:#fff;text-shadow:0 2px 4px #000,0 0 3px #000;padding:4px 8px}
+.s-min b{color:#fbbf24}
+.s-fire{background:linear-gradient(90deg,#f97316,#dc2626);color:#fff;border-radius:10px;padding:10px 16px;font-weight:600}
+.s-fire b{background:#0006;padding:2px 8px;border-radius:6px}
+</style>
+</head>
+<body>
+<div id="stage"><div id="bar" class="bar"><b id="nm"></b><span id="tx"></span></div></div>
+
+<div id="panel">
+  <h1>🔊 Leitor de Chat da Live</h1>
+  <label>Plataforma</label>
+  <select id="source"><option value="tiktok">TikTok</option><option value="twitch">Twitch</option></select>
+  <label>Usuário da live (sem @)</label>
+  <input id="channel" placeholder="ex: seunome" autocapitalize="off">
+  <label>Servidor (deixe vazio se usa o mesmo link)</label>
+  <input id="relay" placeholder="vazio = automático" autocapitalize="off">
+  <label>Voz</label>
+  <select id="voice"></select>
+  <label>Velocidade: <span id="rv"></span></label>
+  <input type="range" id="rate" min="0.5" max="2" step="0.1">
+  <label>Tom: <span id="pv"></span></label>
+  <input type="range" id="pitch" min="0" max="2" step="0.1">
+  <label>Volume</label>
+  <input type="range" id="volume" min="0" max="1" step="0.1">
+  <label>Estilo da barra</label>
+  <select id="style">
+    <option value="neon">Neon</option><option value="glass">Vidro</option>
+    <option value="retro">Retrô</option><option value="pill">Pílula</option>
+    <option value="min">Minimalista</option><option value="fire">Fogo</option>
+  </select>
+  <div class="row">
+    <div><label>Tempo mín. na tela (s)</label><input type="number" id="minTime" min="1" max="30"></div>
+    <div><label>Máx. caracteres</label><input type="number" id="maxLen" min="20" max="300"></div>
+  </div>
+  <div class="row">
+    <div><label>Fila máxima</label><input type="number" id="maxQ" min="1" max="50"></div>
+    <div><label>Tamanho da fonte (px)</label><input type="number" id="fs" min="12" max="48"></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="sayName"> Falar o nome antes ("Fulano disse...")</label>
+  <label class="chk"><input type="checkbox" id="noCmd"> Ignorar comandos (!algo)</label>
+  <label class="chk"><input type="checkbox" id="noLink"> Ignorar mensagens com links</label>
+  <label class="chk"><input type="checkbox" id="noBots"> Ignorar bots (nightbot, streamelements...)</label>
+  <button id="go">▶ Iniciar</button>
+  <button class="sec" id="test">Testar mensagem</button>
+  <div id="status">Parado</div>
+  <p style="font-size:12px;color:#888">Dica: no OBS use a URL com <code>?overlay=1</code> no final para esconder este painel.</p>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const TTS=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.TextToSpeech;
+const WEB=typeof speechSynthesis!=="undefined"?speechSynthesis:null;
+const D={source:"tiktok",relay:"",channel:"",voice:"",rate:1,pitch:1,volume:1,style:"neon",minTime:3,maxLen:120,maxQ:10,fs:20,sayName:true,noCmd:true,noLink:true,noBots:true};
+let S={...D};
+try{Object.assign(S,JSON.parse(localStorage.getItem("lcr")||"{}"))}catch(e){}
+const qs=new URLSearchParams(location.search);
+if(qs.get("overlay"))document.body.classList.add("overlay");
+if(qs.get("channel"))S.channel=qs.get("channel");
+
+const ids=Object.keys(D);
+function save(){try{localStorage.setItem("lcr",JSON.stringify(S))}catch(e){}}
+function load(){ids.forEach(k=>{const e=$(k);if(!e)return;if(e.type==="checkbox")e.checked=S[k];else e.value=S[k]});
+  $("rv").textContent=S.rate;$("pv").textContent=S.pitch;applyStyle()}
+ids.forEach(k=>{const e=$(k);if(!e)return;e.addEventListener("input",()=>{
+  S[k]=e.type==="checkbox"?e.checked:(e.type==="range"||e.type==="number")?+e.value:e.value;
+  $("rv").textContent=S.rate;$("pv").textContent=S.pitch;save();applyStyle()})});
+
+function applyStyle(){const b=$("bar");b.className="bar s-"+S.style+(b.classList.contains("show")?" show":"");b.style.fontSize=S.fs+"px"}
+
+// ----- vozes -----
+async function loadVoices(){
+  const sel=$("voice");
+  if(TTS){
+    let v=[];try{v=(await TTS.getSupportedVoices()).voices||[]}catch(e){}
+    const l=v.map((x,i)=>({i,x})),pt=l.filter(o=>/^pt/i.test(o.x.lang)),rest=l.filter(o=>!/^pt/i.test(o.x.lang));
+    sel.innerHTML='<option value="">Padrão do Android</option>'+[...pt,...rest].map(o=>`<option value="${o.i}">${o.x.name} (${o.x.lang})</option>`).join("");
+    sel.value=S.voice;if(sel.value!==S.voice)S.voice=sel.value;return}
+  if(!WEB){sel.innerHTML='<option value="">Sem voz neste aparelho</option>';return}
+  const v=WEB.getVoices();if(!v.length)return;
+  const pt=v.filter(x=>/^pt/i.test(x.lang)),rest=v.filter(x=>!/^pt/i.test(x.lang));
+  sel.innerHTML=[...pt,...rest].map(x=>`<option value="${x.name}">${x.name} (${x.lang})</option>`).join("");
+  if(S.voice&&v.some(x=>x.name===S.voice))sel.value=S.voice;else{S.voice=sel.value}
+}
+function say(txt,done){
+  if(TTS){const o={text:txt,lang:"pt-BR",rate:+S.rate,pitch:+S.pitch,volume:+S.volume,category:"playback"};
+    if(S.voice!==""&&!isNaN(S.voice))o.voice=+S.voice;
+    TTS.speak(o).then(done,done);return}
+  if(WEB){const u=new SpeechSynthesisUtterance(txt);
+    const v=WEB.getVoices().find(x=>x.name===S.voice);
+    if(v){u.voice=v;u.lang=v.lang}else u.lang="pt-BR";
+    u.rate=S.rate;u.pitch=S.pitch;u.volume=S.volume;u.onend=u.onerror=done;WEB.speak(u);return}
+  done();
+}
+function stopSay(){try{TTS?TTS.stop():WEB&&WEB.cancel()}catch(e){}}
+if(WEB)WEB.onvoiceschanged=loadVoices;
+loadVoices();
+
+// ----- fila (uma mensagem por vez, leve) -----
+const queue=[];let busy=false,running=false,wake=null;
+function push(name,text){
+  if(!running)return;
+  text=text.replace(/\s+/g," ").trim();
+  if(!text)return;
+  if(S.noCmd&&text[0]==="!")return;
+  if(S.noLink&&/(https?:\/\/|www\.|\.com\b)/i.test(text))return;
+  if(S.noBots&&/^(nightbot|streamelements|streamlabs|moobot|fossabot)$/i.test(name))return;
+  if(text.length>S.maxLen)text=text.slice(0,S.maxLen)+"…";
+  if(queue.length>=S.maxQ)queue.shift();
+  queue.push({name,text});next();
+}
+function next(){
+  if(busy||!queue.length)return;
+  busy=true;
+  const m=queue.shift(),bar=$("bar");
+  $("nm").textContent=m.name;$("tx").textContent=m.text;
+  requestAnimationFrame(()=>bar.classList.add("show"));
+  const t0=Date.now();let done=false;
+  const finish=()=>{if(done)return;done=true;
+    const wait=Math.max(0,S.minTime*1000-(Date.now()-t0));
+    setTimeout(()=>{ // some e aparece o próximo
+      if(queue.length){bar.classList.remove("show");setTimeout(()=>{busy=false;next()},280)}
+      else{setTimeout(()=>{if(!queue.length){bar.classList.remove("show");busy=false}else{busy=false;next()}},800)}
+    },wait)};
+  setTimeout(finish,20000); // segurança
+  say((S.sayName?m.name+" disse. ":"")+m.text,finish);
+}
+
+// ----- Twitch chat (anônimo, só leitura) -----
+let ws=null,retry=0;
+function connectRelay(){
+  const u=S.channel.trim().replace(/^@/,"");
+  const base=S.relay||((location.protocol==="https:"?"wss://":"ws://")+location.host);
+  if(/^wss?:\/\/localhost/.test(base)&&!S.relay){$("status").textContent="Cole o endereço do servidor (wss://...)";return}
+  ws=new WebSocket(base.replace(/\/$/,"")+"/?user="+encodeURIComponent(u));
+  ws.onmessage=e=>{try{const d=JSON.parse(e.data);
+    if(d.system){$("status").textContent=d.system==="ok"?"✅ Conectado em @"+u:"⚠️ "+d.system;if(d.system==="ok")retry=0;return}
+    push(d.user,d.comment)}catch(_){}};
+  ws.onclose=()=>{if(running){$("status").textContent="Reconectando…";setTimeout(connectRelay,Math.min(1000*++retry,10000))}};
+}
+function connect(){
+  if(!running||!S.channel)return;
+  if(S.source==="tiktok")return connectRelay();
+  connectTwitch();
+}
+function connectTwitch(){
+  const ch=S.channel.trim().toLowerCase().replace(/^#/,"");
+  ws=new WebSocket("wss://irc-ws.chat.twitch.tv:443");
+  ws.onopen=()=>{ws.send("CAP REQ :twitch.tv/tags");ws.send("PASS SCHMOOPIIE");ws.send("NICK justinfan"+(10000+Math.floor(Math.random()*80000)));ws.send("JOIN #"+ch)};
+  ws.onmessage=e=>{
+    for(const line of e.data.split("\r\n")){
+      if(line.startsWith("PING")){ws.send("PONG :tmi.twitch.tv");continue}
+      if(line.includes(" JOIN #")){$("status").textContent="✅ Conectado em #"+ch;retry=0}
+      const i=line.indexOf(" PRIVMSG #");if(i<0)continue;
+      const tags=line.startsWith("@")?line.slice(1,line.indexOf(" ")):"";
+      const dn=(tags.match(/display-name=([^;]*)/)||[])[1]||line.match(/:(\w+)!/)?.[1]||"?";
+      const msg=line.slice(line.indexOf(" :",i)+2);
+      push(dn.replace(/\\s/g," "),msg);
+    }};
+  ws.onclose=()=>{if(running){$("status").textContent="Reconectando…";setTimeout(connect,Math.min(1000*++retry,10000))}};
+}
+
+$("go").onclick=async()=>{
+  if(running){running=false;ws&&ws.close();stopSay();queue.length=0;busy=false;$("bar").classList.remove("show");
+    $("go").textContent="▶ Iniciar";$("status").textContent="Parado";wake&&wake.release().catch(()=>{});return}
+  if(!S.channel){$("status").textContent="Digite o canal primeiro";return}
+  running=true;$("go").textContent="■ Parar";$("status").textContent="Conectando…";
+  if(WEB)WEB.speak(new SpeechSynthesisUtterance("")); // libera áudio no celular
+  try{wake=await navigator.wakeLock.request("screen")}catch(e){}
+  connect();
+};
+$("test").onclick=()=>{const r=running;running=true;push("Viewer123","Olha que live incrível, parabéns pelo conteúdo!");running=r;
+  if(!r)$("status").textContent="Teste enviado (não conectado ao chat)"};
+
+if(qs.get("relay"))S.relay=qs.get("relay");
+load();
+if(qs.get("overlay")&&S.channel){running=true;connect()}
+</script>
+</body>
+</html>
