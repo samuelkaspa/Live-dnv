@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#111"><title>Leitor de Chat da Live</title>
+<meta name="theme-color" content="#111"><link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon.svg"><title>Leitor de Chat da Live</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,sans-serif;background:#111;color:#eee;min-height:100vh}
@@ -86,7 +86,8 @@ button.sec{background:#2a2a2a}
 
 <script>
 const $=id=>document.getElementById(id);
-const TTS=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.TextToSpeech;
+let TTS=null;
+try{const C=window.Capacitor;if(C&&C.registerPlugin&&(!C.isNativePlatform||C.isNativePlatform()))TTS=C.registerPlugin("TextToSpeech")}catch(e){}
 const WEB=typeof speechSynthesis!=="undefined"?speechSynthesis:null;
 const D={source:"tiktok",relay:"",channel:"",voice:"",rate:1,pitch:1,volume:1,style:"neon",minTime:3,maxLen:120,maxQ:10,fs:20,sayName:true,noCmd:true,noLink:true,noBots:true};
 let S={...D};
@@ -109,7 +110,7 @@ function applyStyle(){const b=$("bar");b.className="bar s-"+S.style+(b.classList
 async function loadVoices(){
   const sel=$("voice");
   if(TTS){
-    let v=[];try{v=(await TTS.getSupportedVoices()).voices||[]}catch(e){}
+    let v=[];try{v=(await TTS.getSupportedVoices()).voices||[]}catch(e){$("status").textContent="Voz nativa indisponível: "+(e.message||e)}
     const l=v.map((x,i)=>({i,x})),pt=l.filter(o=>/^pt/i.test(o.x.lang)),rest=l.filter(o=>!/^pt/i.test(o.x.lang));
     sel.innerHTML='<option value="">Padrão do Android</option>'+[...pt,...rest].map(o=>`<option value="${o.i}">${o.x.name} (${o.x.lang})</option>`).join("");
     sel.value=S.voice;if(sel.value!==S.voice)S.voice=sel.value;return}
@@ -122,7 +123,7 @@ async function loadVoices(){
 function say(txt,done){
   if(TTS){const o={text:txt,lang:"pt-BR",rate:+S.rate,pitch:+S.pitch,volume:+S.volume,category:"playback"};
     if(S.voice!==""&&!isNaN(S.voice))o.voice=+S.voice;
-    TTS.speak(o).then(done,done);return}
+    TTS.speak(o).then(done,e=>{$("status").textContent="Erro de voz: "+(e.message||e);done()});return}
   if(WEB){const u=new SpeechSynthesisUtterance(txt);
     const v=WEB.getVoices().find(x=>x.name===S.voice);
     if(v){u.voice=v;u.lang=v.lang}else u.lang="pt-BR";
@@ -131,7 +132,7 @@ function say(txt,done){
 }
 function stopSay(){try{TTS?TTS.stop():WEB&&WEB.cancel()}catch(e){}}
 if(WEB)WEB.onvoiceschanged=loadVoices;
-loadVoices();
+loadVoices();setTimeout(loadVoices,1500);
 
 // ----- fila (uma mensagem por vez, leve) -----
 const queue=[];let busy=false,running=false,wake=null;
@@ -210,6 +211,7 @@ $("test").onclick=()=>{const r=running;running=true;push("Viewer123","Olha que l
   if(!r)$("status").textContent="Teste enviado (não conectado ao chat)"};
 
 if(qs.get("relay"))S.relay=qs.get("relay");
+if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("/sw.js").catch(()=>{});
 load();
 if(qs.get("overlay")&&S.channel){running=true;connect()}
 </script>
